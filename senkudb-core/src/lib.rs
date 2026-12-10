@@ -11,7 +11,9 @@ pub mod error;
 pub mod value;
 
 pub mod catalog;
+pub mod executor;
 pub mod index;
+pub mod sql;
 pub mod storage;
 
 pub use error::{Result, SenkuError};

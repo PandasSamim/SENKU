@@ -9,8 +9,8 @@ pub mod types;
 pub use types::{Column, QueryResult, ResultSet, Scope};
 
 use crate::catalog::{
-    ColumnDef as CatalogColumn, ConstraintDef, ConstraintKind, IndexDefinition, ReferentialAction,
-    TableSchema, TableType,
+    ColumnDef as CatalogColumn, ConstraintDef, ConstraintKind, IndexDefinition, Privilege,
+    ReferentialAction, TableSchema, TableType,
 };
 use crate::error::{Result, SenkuError};
 use crate::index::{Density, Index, IndexKind, IndexMode};
@@ -310,8 +310,55 @@ impl Database {
                     affected,
                 ))
             }
+            Statement::Grant(grant) => self.execute_grant(grant),
+            Statement::Revoke(revoke) => self.execute_revoke(revoke),
             other => Err(SenkuError::Sql(format!("unsupported statement: {other}"))),
         }
+    }
+
+    // ------------------------------------------------------------- DCL: grant
+
+    /// `GRANT <privileges> ON <objects> TO <grantees>`.
+    fn execute_grant(&mut self, grant: &sqlparser::ast::Grant) -> Result<QueryResult> {
+        let privileges = grant_privileges(&grant.privileges)?;
+        let objects = grant_objects(grant.objects.as_ref())?;
+        let grantees = grant_grantees(&grant.grantees)?;
+        let mut granted = 0usize;
+        for grantee in &grantees {
+            for object in &objects {
+                for privilege in &privileges {
+                    self.catalog
+                        .grant_as(&self.user, grantee, object, *privilege)?;
+                    granted += 1;
+                }
+            }
+        }
+        Ok(QueryResult::command(
+            format!("GRANT {granted} privilege(s)"),
+            granted,
+        ))
+    }
+
+    /// `REVOKE <privileges> ON <objects> FROM <grantees>`.
+    fn execute_revoke(&mut self, revoke: &sqlparser::ast::Revoke) -> Result<QueryResult> {
+        let privileges = grant_privileges(&revoke.privileges)?;
+        let objects = grant_objects(revoke.objects.as_ref())?;
+        let grantees = grant_grantees(&revoke.grantees)?;
+        let mut revoked = 0usize;
+        for grantee in &grantees {
+            for object in &objects {
+                self.require_owner(object)?;
+                for privilege in &privileges {
+                    if self.catalog.revoke(grantee, object, *privilege) {
+                        revoked += 1;
+                    }
+                }
+            }
+        }
+        Ok(QueryResult::command(
+            format!("REVOKE {revoked} privilege(s)"),
+            revoked,
+        ))
     }
 
     fn meta_command(&mut self, sql: &str) -> Result<Option<QueryResult>> {
@@ -1776,7 +1823,6 @@ impl Database {
 
     // --------------------------------------------------------------- helpers
 
-    #[allow(dead_code)]
     pub(crate) fn check_select(&self, relation: &str) -> Result<()> {
         self.catalog
             .check_privilege(&self.user, relation, crate::catalog::Privilege::Select)
@@ -1808,7 +1854,92 @@ fn statement_mutates(stmt: &Statement) -> bool {
             | Statement::AlterTable(_)
             | Statement::Drop { .. }
             | Statement::Truncate(_)
+            | Statement::Grant(_)
+            | Statement::Revoke(_)
     )
+}
+
+/// Map the SQL privilege list onto the catalog privilege model.
+fn grant_privileges(privileges: &sqlparser::ast::Privileges) -> Result<Vec<Privilege>> {
+    use sqlparser::ast::{Action, Privileges};
+    match privileges {
+        Privileges::All { .. } => Ok(vec![
+            Privilege::Select,
+            Privilege::Insert,
+            Privilege::Update,
+            Privilege::Delete,
+        ]),
+        Privileges::Actions(actions) => {
+            let mut out: Vec<Privilege> = Vec::new();
+            for action in actions {
+                let privilege = match action {
+                    Action::Select { .. } => Privilege::Select,
+                    Action::Insert { .. } => Privilege::Insert,
+                    Action::Update { .. } => Privilege::Update,
+                    Action::Delete => Privilege::Delete,
+                    other => {
+                        return Err(SenkuError::Sql(format!("unsupported privilege: {other}")))
+                    }
+                };
+                if !out.contains(&privilege) {
+                    out.push(privilege);
+                }
+            }
+            if out.is_empty() {
+                return Err(SenkuError::Sql(
+                    "GRANT requires at least one privilege".into(),
+                ));
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// Resolve the object list of a GRANT / REVOKE statement.
+fn grant_objects(objects: Option<&sqlparser::ast::GrantObjects>) -> Result<Vec<String>> {
+    use sqlparser::ast::GrantObjects;
+    let Some(objects) = objects else {
+        return Err(SenkuError::Sql(
+            "GRANT / REVOKE requires an object list, for example ON students".into(),
+        ));
+    };
+    match objects {
+        GrantObjects::Tables(names) | GrantObjects::Views(names) => {
+            Ok(names.iter().map(object_name).collect())
+        }
+        GrantObjects::Sequences(names) => Ok(names.iter().map(object_name).collect()),
+        other => Err(SenkuError::Sql(format!(
+            "unsupported grant target: {other}"
+        ))),
+    }
+}
+
+/// Resolve the grantee list of a GRANT / REVOKE statement.
+fn grant_grantees(grantees: &[sqlparser::ast::Grantee]) -> Result<Vec<String>> {
+    use sqlparser::ast::{GranteeName, GranteesType};
+    let mut out = Vec::new();
+    for grantee in grantees {
+        match (&grantee.grantee_type, &grantee.name) {
+            (GranteesType::Public, _) => {
+                return Err(SenkuError::Sql(
+                    "PUBLIC grantees are not supported; name a user instead".into(),
+                ))
+            }
+            (_, Some(GranteeName::ObjectName(name))) => out.push(object_name(name)),
+            (_, Some(GranteeName::UserHost { user, .. })) => out.push(user.value.clone()),
+            _ => {
+                return Err(SenkuError::Sql(
+                    "GRANT / REVOKE requires a named user".into(),
+                ))
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(SenkuError::Sql(
+            "GRANT / REVOKE requires at least one grantee".into(),
+        ));
+    }
+    Ok(out)
 }
 
 fn rewrite_weak_of(sql: &str) -> (String, Vec<String>) {

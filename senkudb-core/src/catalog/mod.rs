@@ -5,8 +5,9 @@
 //! 3. **Security layer** – users, salted password hashes, grants and checks.
 //!
 //! The catalog persists as JSON alongside the database file and materialises
-//! the six system catalog tables (`SYS_USERS`, `SYS_TABLES`, `SYS_COLUMNS`,
-//! `SYS_CONSTRAINTS`, `SYS_VIEWS`, `SYS_INDEXES`) for SQL and GUI inspection.
+//! the seven system catalog tables (`SYS_USERS`, `SYS_TABLES`, `SYS_COLUMNS`,
+//! `SYS_CONSTRAINTS`, `SYS_VIEWS`, `SYS_INDEXES`, `SYS_GRANTS`) for SQL and
+//! GUI inspection.
 
 pub mod schema;
 pub mod security;
@@ -509,6 +510,7 @@ impl Catalog {
                 | "SYS_CONSTRAINTS"
                 | "SYS_VIEWS"
                 | "SYS_INDEXES"
+                | "SYS_GRANTS"
         )
     }
 
@@ -896,7 +898,7 @@ impl Catalog {
 
     // ------------------------------------------------------- system catalog
 
-    /// Materialise all six system catalog tables.
+    /// Materialise all seven system catalog tables.
     pub fn system_tables(&self) -> Vec<SystemTable> {
         vec![
             self.sys_users(),
@@ -905,6 +907,7 @@ impl Catalog {
             self.sys_constraints(),
             self.sys_views(),
             self.sys_indexes(),
+            self.sys_grants(),
         ]
     }
 
@@ -1095,6 +1098,33 @@ impl Catalog {
                         Value::Text(i.columns.join(",")),
                         Value::Bool(i.unique),
                         Value::Int(i.btree_order as i64),
+                    ]
+                })
+                .collect(),
+        }
+    }
+
+    /// Rows for `SYS_GRANTS`: every privilege granted in the database.
+    fn sys_grants(&self) -> SystemTable {
+        SystemTable {
+            name: "SYS_GRANTS".into(),
+            columns: vec![
+                "GRANTEE".into(),
+                "OBJECT_NAME".into(),
+                "PRIVILEGE".into(),
+                "GRANT_OPTION".into(),
+                "GRANTED_BY".into(),
+            ],
+            rows: self
+                .grants
+                .iter()
+                .map(|g| {
+                    vec![
+                        Value::Text(g.grantee.clone()),
+                        Value::Text(g.object.clone()),
+                        Value::Text(g.privilege.label().into()),
+                        Value::Bool(g.grant_option),
+                        Value::Text(g.granted_by.clone()),
                     ]
                 })
                 .collect(),
@@ -1388,7 +1418,7 @@ mod tests {
         c.set_row_count("people", 7);
 
         let tables = c.system_tables();
-        assert_eq!(tables.len(), 6);
+        assert_eq!(tables.len(), 7);
         let names: Vec<&str> = tables.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
@@ -1398,7 +1428,8 @@ mod tests {
                 "SYS_COLUMNS",
                 "SYS_CONSTRAINTS",
                 "SYS_VIEWS",
-                "SYS_INDEXES"
+                "SYS_INDEXES",
+                "SYS_GRANTS"
             ]
         );
         let sys_tables = c.system_table("sys_tables").unwrap();

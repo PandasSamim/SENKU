@@ -234,6 +234,68 @@ fn predicates_and_scalar_functions() {
 }
 
 #[test]
+fn substring_expressions_are_evaluated() {
+    let mut db = Database::ephemeral();
+    let out = db.execute("SELECT SUBSTR('abcdef', 2, 3)").unwrap();
+    assert_eq!(rows(&out[0]), vec![vec![Value::Text("bcd".into())]]);
+    let out = db
+        .execute("SELECT SUBSTRING('abcdef' FROM 2 FOR 3)")
+        .unwrap();
+    assert_eq!(rows(&out[0]), vec![vec![Value::Text("bcd".into())]]);
+}
+
+#[test]
+fn grant_and_revoke_control_privileges() {
+    let mut db = db();
+    db.catalog
+        .create_user_as("admin", "bob", "bob", false)
+        .unwrap();
+    db.execute("GRANT SELECT ON t TO bob").unwrap();
+    assert!(db
+        .catalog
+        .has_privilege("bob", "t", senkudb_core::catalog::Privilege::Select));
+
+    db.login("bob", "bob").unwrap();
+    assert!(db.execute("SELECT * FROM t").is_ok());
+    assert!(db.execute("INSERT INTO t VALUES (1, 'nope')").is_err());
+    assert!(db.execute("GRANT SELECT ON t TO bob").is_err());
+
+    db.login("admin", "admin").unwrap();
+    db.execute("REVOKE SELECT ON t FROM bob").unwrap();
+    assert!(!db
+        .catalog
+        .has_privilege("bob", "t", senkudb_core::catalog::Privilege::Select));
+    db.login("bob", "bob").unwrap();
+    assert!(db.execute("SELECT * FROM t").is_err());
+}
+
+#[test]
+fn system_grants_are_queryable() {
+    let mut db = db();
+    db.catalog
+        .create_user_as("admin", "bob", "bob", false)
+        .unwrap();
+    db.execute("GRANT SELECT, INSERT ON t TO bob").unwrap();
+    let out = db
+        .execute("SELECT * FROM SYS_GRANTS ORDER BY PRIVILEGE")
+        .unwrap();
+    assert_eq!(
+        labels(&out[0]),
+        vec![
+            "GRANTEE",
+            "OBJECT_NAME",
+            "PRIVILEGE",
+            "GRANT_OPTION",
+            "GRANTED_BY"
+        ]
+    );
+    assert_eq!(rows(&out[0]).len(), 2);
+    assert_eq!(rows(&out[0])[0][0], Value::Text("bob".into()));
+    assert_eq!(rows(&out[0])[0][2], Value::Text("INSERT".into()));
+    assert_eq!(rows(&out[0])[1][2], Value::Text("SELECT".into()));
+}
+
+#[test]
 fn distinct_order_limit_and_aggregates() {
     let mut db = Database::ephemeral();
     db.execute("CREATE TABLE s (grp VARCHAR(5), val INT)")

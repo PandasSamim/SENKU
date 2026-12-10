@@ -400,9 +400,11 @@ fn alias_result(mut rs: ResultSet, alias: Option<&TableAlias>, fallback: &str) -
 /// Scan a base table, view or system table.
 pub fn scan_relation(db: &mut Database, name: &str, outer: Option<&Scope>) -> Result<ResultSet> {
     if db.catalog.table_exists(name) {
+        db.check_select(name)?;
         return scan_base_table(db, name);
     }
     if let Some(view) = db.catalog.view(name).cloned() {
+        db.check_select(name)?;
         let query = parse_query(&view.sql)?;
         let rs = execute_query(db, &query, outer)?;
         let mut columns = rs.columns.clone();

@@ -408,6 +408,36 @@ pub fn eval_with_agg(
             let dt = map_data_type(data_type);
             dt.coerce(v)
         }
+        Expr::Substring {
+            expr,
+            substring_from,
+            substring_for,
+            ..
+        } => {
+            let text = eval_with_agg(db, expr, scope, group)?;
+            if text.is_null() {
+                return Ok(DbValue::Null);
+            }
+            let chars: Vec<char> = text.to_string().chars().collect();
+            let start = match substring_from {
+                Some(from) => {
+                    let v = eval_with_agg(db, from, scope, group)?;
+                    v.as_i64().unwrap_or(1)
+                }
+                None => 1,
+            };
+            let start = if start >= 1 { start as usize - 1 } else { 0 };
+            let len = match substring_for {
+                Some(to) => {
+                    let v = eval_with_agg(db, to, scope, group)?;
+                    v.as_i64().unwrap_or(0).max(0) as usize
+                }
+                None => chars.len().saturating_sub(start),
+            };
+            Ok(DbValue::Text(
+                chars.iter().skip(start).take(len).collect::<String>(),
+            ))
+        }
         Expr::Function(f) => eval_function(db, f, scope, group),
         other => Err(SenkuError::Sql(format!("unsupported expression: {other}"))),
     }

@@ -13,7 +13,6 @@ path = "src/main.rs"
 senkudb-core = { path = "../senkudb-core" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.31"
-egui_extras = "0.31"
 csv = "1"
 calamine = "0.40"
 rust_xlsxwriter = "0.105"

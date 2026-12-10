@@ -10,6 +10,7 @@
 pub mod error;
 pub mod value;
 
+pub mod index;
 pub mod storage;
 
 pub use error::{Result, SenkuError};

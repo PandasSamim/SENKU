@@ -15,6 +15,7 @@ pub mod executor;
 pub mod index;
 pub mod sql;
 pub mod storage;
+pub mod theory;
 
 pub use error::{Result, SenkuError};
 pub use value::Value;

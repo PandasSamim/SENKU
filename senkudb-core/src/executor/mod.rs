@@ -132,6 +132,21 @@ impl Database {
         self.storage.in_transaction()
     }
 
+    /// Read-only inspection of a materialized index, used by the storage and
+    /// B+tree visualizer. Rebuilds the cached index when it is missing.
+    pub fn inspect_index(&mut self, name: &str) -> Option<crate::index::IndexInspection> {
+        let key = name.to_ascii_lowercase();
+        if !self.index_cache.contains_key(&key) {
+            self.rebuild_index(&key).ok()?;
+        }
+        self.index_cache.get(&key).map(|index| index.inspect())
+    }
+
+    /// Names of every index known to the catalog.
+    pub fn index_names(&self) -> Vec<String> {
+        self.catalog.indexes.keys().cloned().collect()
+    }
+
     fn restore_snapshot(&mut self) {
         if let Some(snapshot) = self.catalog_snapshot.take() {
             self.catalog = snapshot;

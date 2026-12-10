@@ -10,6 +10,7 @@ use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, Margin, RichTex
 pub enum StudioView {
     Dictionary,
     Editor,
+    ErDiagram,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,7 @@ pub struct StudioApp {
     pub status: Status,
     pub dict: views::dictionary::DictionaryState,
     pub editor: views::editor::EditorState,
+    pub er: views::er::ErState,
     pub login: LoginForm,
     pub show_login: bool,
 }
@@ -64,6 +66,7 @@ impl StudioApp {
             status,
             dict: views::dictionary::DictionaryState::default(),
             editor: views::editor::EditorState::default(),
+            er: views::er::ErState::default(),
             login: LoginForm {
                 username: "admin".to_string(),
                 password: "admin".to_string(),
@@ -220,6 +223,11 @@ impl StudioApp {
                 if response.clicked() {
                     self.view = StudioView::Editor;
                 }
+                let response =
+                    theme::nav_item(ui, self.view == StudioView::ErDiagram, "ER Designer", "ERD");
+                if response.clicked() {
+                    self.view = StudioView::ErDiagram;
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -345,6 +353,7 @@ impl eframe::App for StudioApp {
             .show(ctx, |ui| match self.view {
                 StudioView::Dictionary => views::dictionary::central(self, ui),
                 StudioView::Editor => views::editor::central(self, ui),
+                StudioView::ErDiagram => views::er::central(self, ui),
             });
         views::editor::keyboard_shortcuts(self, ctx);
         self.login_window(ctx);

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["senkudb-core", "senkudb-cli"]
+members = ["senkudb-core", "senkudb-cli", "senku-studio"]
 
 [workspace.package]
 version = "0.1.0"

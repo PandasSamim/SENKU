@@ -41,7 +41,7 @@ pub struct Database {
     auto_txn: bool,
     catalog_snapshot: Option<crate::catalog::Catalog>,
     index_cache: HashMap<String, Index>,
-    pending_weak: Option<String>,
+    pending_weak: Vec<String>,
     ephemeral_files: Vec<PathBuf>,
 }
 
@@ -60,7 +60,7 @@ impl Database {
             auto_txn: false,
             catalog_snapshot: None,
             index_cache: HashMap::new(),
-            pending_weak: None,
+            pending_weak: Vec::new(),
             ephemeral_files: Vec::new(),
         })
     }
@@ -199,8 +199,8 @@ impl Database {
             return Ok(vec![result]);
         }
 
-        let (rewritten, weak_parent) = rewrite_weak_of(trimmed);
-        self.pending_weak = weak_parent;
+        let (rewritten, weak_parents) = rewrite_weak_of(trimmed);
+        self.pending_weak = weak_parents;
         let statements = parse_statements(&rewritten)?;
         let mut out = Vec::with_capacity(statements.len());
         for stmt in &statements {
@@ -380,7 +380,11 @@ impl Database {
         }
         self.require_admin_or_new_relation(&name)?;
 
-        let weak_parent = self.pending_weak.take();
+        let weak_parent = if self.pending_weak.is_empty() {
+            None
+        } else {
+            Some(self.pending_weak.remove(0))
+        };
         let parent = weak_parent.clone().or_else(|| {
             ct.inherits
                 .as_ref()
@@ -1792,29 +1796,36 @@ fn statement_mutates(stmt: &Statement) -> bool {
     )
 }
 
-fn rewrite_weak_of(sql: &str) -> (String, Option<String>) {
-    let upper = sql.to_ascii_uppercase();
-    let Some(pos) = upper.find("WEAK OF") else {
-        return (sql.to_string(), None);
-    };
-    let after = &sql[pos + "WEAK OF".len()..];
-    let trimmed = after.trim_start();
-    let offset = after.len() - trimmed.len();
-    let ident: String = trimmed
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '_')
-        .collect();
-    if ident.is_empty() {
-        return (sql.to_string(), None);
+fn rewrite_weak_of(sql: &str) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(sql.len() + 24);
+    let mut parents = Vec::new();
+    let mut rest = sql;
+    loop {
+        let upper = rest.to_ascii_uppercase();
+        let Some(pos) = upper.find("WEAK OF") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + "WEAK OF".len()..];
+        let trimmed = after.trim_start();
+        let offset = after.len() - trimmed.len();
+        let ident: String = trimmed
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if ident.is_empty() {
+            out.push_str(&rest[pos..]);
+            break;
+        }
+        let end = pos + "WEAK OF".len() + offset + ident.len();
+        out.push_str("INHERITS (");
+        out.push_str(&ident);
+        out.push(')');
+        parents.push(ident.to_ascii_lowercase());
+        rest = &rest[end..];
     }
-    let end = pos + "WEAK OF".len() + offset + ident.len();
-    let mut out = String::with_capacity(sql.len() + 16);
-    out.push_str(&sql[..pos]);
-    out.push_str("INHERITS (");
-    out.push_str(&ident);
-    out.push(')');
-    out.push_str(&sql[end..]);
-    (out, Some(ident.to_ascii_lowercase()))
+    (out, parents)
 }
 
 fn only_table(tables: &[TableWithJoins]) -> Result<String> {

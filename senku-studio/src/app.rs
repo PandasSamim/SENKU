@@ -9,6 +9,7 @@ use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, Margin, RichTex
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StudioView {
     Dictionary,
+    Editor,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,7 @@ pub struct StudioApp {
     pub view: StudioView,
     pub status: Status,
     pub dict: views::dictionary::DictionaryState,
+    pub editor: views::editor::EditorState,
     pub login: LoginForm,
     pub show_login: bool,
 }
@@ -61,6 +63,7 @@ impl StudioApp {
             view: StudioView::Dictionary,
             status,
             dict: views::dictionary::DictionaryState::default(),
+            editor: views::editor::EditorState::default(),
             login: LoginForm {
                 username: "admin".to_string(),
                 password: "admin".to_string(),
@@ -212,6 +215,11 @@ impl StudioApp {
                 if response.clicked() {
                     self.view = StudioView::Dictionary;
                 }
+                let response =
+                    theme::nav_item(ui, self.view == StudioView::Editor, "SQL Editor", "CSV");
+                if response.clicked() {
+                    self.view = StudioView::Editor;
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -336,7 +344,9 @@ impl eframe::App for StudioApp {
             )
             .show(ctx, |ui| match self.view {
                 StudioView::Dictionary => views::dictionary::central(self, ui),
+                StudioView::Editor => views::editor::central(self, ui),
             });
+        views::editor::keyboard_shortcuts(self, ctx);
         self.login_window(ctx);
     }
 }

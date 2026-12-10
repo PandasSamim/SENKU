@@ -14,6 +14,7 @@ pub enum StudioView {
     Algebra,
     Normalization,
     Storage,
+    Workbook,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub struct StudioApp {
     pub algebra: views::algebra::AlgebraState,
     pub norm: views::normalization::NormalizationState,
     pub storage: views::storage::StorageState,
+    pub labs: views::labs::LabsState,
     pub login: LoginForm,
     pub show_login: bool,
 }
@@ -76,6 +78,7 @@ impl StudioApp {
             algebra: views::algebra::AlgebraState::default(),
             norm: views::normalization::NormalizationState::default(),
             storage: views::storage::StorageState::default(),
+            labs: views::labs::LabsState::default(),
             login: LoginForm {
                 username: "admin".to_string(),
                 password: "admin".to_string(),
@@ -264,6 +267,15 @@ impl StudioApp {
                 if response.clicked() {
                     self.view = StudioView::Storage;
                 }
+                let response = theme::nav_item(
+                    ui,
+                    self.view == StudioView::Workbook,
+                    "Practical Workbook",
+                    "14",
+                );
+                if response.clicked() {
+                    self.view = StudioView::Workbook;
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -393,6 +405,7 @@ impl eframe::App for StudioApp {
                 StudioView::Algebra => views::algebra::central(self, ui),
                 StudioView::Normalization => views::normalization::central(self, ui),
                 StudioView::Storage => views::storage::central(self, ui),
+                StudioView::Workbook => views::labs::central(self, ui),
             });
         views::editor::keyboard_shortcuts(self, ctx);
         self.login_window(ctx);

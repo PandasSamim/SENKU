@@ -67,8 +67,8 @@ pub fn looks_like_ra(sql: &str) -> bool {
 
 /// True when the text contains a relational-algebra set/join operator.
 fn has_binary_operator(upper: &str) -> bool {
-    for keyword in [" UNION ", " DIFF ", " MINUS ", " PRODUCT ", " JOIN "] {
-        if upper.contains(keyword) {
+    for keyword in ["UNION", "DIFF", "MINUS", "PRODUCT", "JOIN"] {
+        if contains_operator(upper, keyword) {
             return true;
         }
     }
@@ -78,6 +78,34 @@ fn has_binary_operator(upper: &str) -> bool {
         || upper.contains('⋈')
         || upper.contains('−')
         || upper.contains('∖')
+}
+
+/// True when `keyword` appears as a standalone operator, optionally followed
+/// by a bracketed condition such as `JOIN[students.id=courses.id]`.
+fn contains_operator(upper: &str, keyword: &str) -> bool {
+    let mut from = 0usize;
+    while let Some(offset) = upper[from..].find(keyword) {
+        let at = from + offset;
+        let end = at + keyword.len();
+        let before_ok = at == 0
+            || !upper[at - 1..at]
+                .chars()
+                .next()
+                .map(|c| c.is_alphanumeric() || c == '_')
+                .unwrap_or(false);
+        let after = &upper[end..];
+        let after_ok = after.starts_with('[')
+            || after
+                .chars()
+                .next()
+                .map(|c| c.is_whitespace())
+                .unwrap_or(false);
+        if before_ok && after_ok {
+            return true;
+        }
+        from = end;
+    }
+    false
 }
 
 /// Execute a relational-algebra expression.

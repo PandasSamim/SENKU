@@ -25,6 +25,9 @@ pub struct Session {
     pub db: Database,
     pub path: PathBuf,
     pub ephemeral: bool,
+    /// Credential of the signed-in user, used to restore the session after a
+    /// privileged task runs as another user.
+    password: String,
 }
 
 impl Session {
@@ -52,6 +55,7 @@ impl Session {
             db,
             path: options.db_path.clone(),
             ephemeral,
+            password: "admin".to_string(),
         };
 
         if session.db.catalog.tables.is_empty() {
@@ -142,7 +146,26 @@ impl Session {
 
     pub fn sign_in(&mut self, username: &str, password: &str) -> Result<()> {
         self.db.login(username, password)?;
+        self.password = password.to_string();
         Ok(())
+    }
+
+    /// Execute SQL as another user and restore the previous session afterwards.
+    pub fn execute_as(
+        &mut self,
+        username: &str,
+        password: &str,
+        sql: &str,
+    ) -> Result<Vec<QueryResult>> {
+        let previous_user = self.user_name();
+        let previous_password = self.password.clone();
+        self.db.login(username, password)?;
+        let result = self.db.execute(sql);
+        if let Err(err) = self.db.login(&previous_user, &previous_password) {
+            self.password = previous_password;
+            return Err(err.into());
+        }
+        Ok(result?)
     }
 
     pub fn stats(&self) -> StorageStats {

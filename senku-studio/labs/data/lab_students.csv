@@ -1,0 +1,6 @@
+student_id,full_name,email,dept_id
+11,Imported One,imported.one@senku.edu,1
+12,Imported Two,imported.two@senku.edu,2
+13,Imported Three,imported.three@senku.edu,1
+14,Imported Four,imported.four@senku.edu,3
+15,Imported Five,,2

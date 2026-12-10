@@ -5,6 +5,7 @@ pub mod app;
 pub mod session;
 pub mod theme;
 pub mod views;
+pub mod workbook;
 
 use std::path::PathBuf;
 

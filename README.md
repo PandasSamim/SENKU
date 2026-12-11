@@ -68,6 +68,16 @@ Benchmark (10,000 indexed rows, release build):
 cargo test --release -p senkudb-core --test benchmark -- --ignored --nocapture
 ```
 
+Measured on the development machine: 10,000-row database, worst indexed point
+lookup ~0.03-0.2 ms, indexed range scan ~0.8-2.0 ms, full scan ~4-14 ms,
+hash join ~6-17 ms and `GROUP BY` ~8-19 ms — all far below the 50 ms budget.
+Release binaries are 4.63 MB (`senkudb.exe`) and 10.23 MB
+(`senku-studio.exe`), 14.9 MB together; the CLI stays at 6.2 MB resident.
+The studio measures 125.5 MB resident, of which about 99 MB is the
+eframe/egui + OpenGL floor measured with `cargo run --release -p senku-studio
+--example memory_probe`; see [`docs/architecture.md`](docs/architecture.md)
+for the breakdown.
+
 See [`docs/architecture.md`](docs/architecture.md) for the engine design and
 [`docs/mysql-behavior.md`](docs/mysql-behavior.md) for the clean-room
 behavioural specification of the MySQL client workflows that SenkuDB and

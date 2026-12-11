@@ -81,5 +81,24 @@ release run above is the guard.
 ## Binary and memory budget
 
 The release profile uses `opt-level = 3`, thin LTO, one codegen unit and
-symbol stripping. Measured sizes and working sets are recorded in the release
-summary of the project README.
+symbol stripping.
+
+| Executable | Size | Resident set (measured) | Budget |
+|---|---|---|---|
+| `target/release/senkudb.exe` | 4.63 MB | 6.2 MB working set | < 15 MB ✅ |
+| `target/release/senku-studio.exe` | 10.23 MB | 125.5 MB working set | < 60 MB ⚠️ |
+
+The two binaries together are 14.9 MB, inside the 20 MB budget.
+
+The studio is above its 60 MB budget. The reason is the GUI stack rather
+than the database: `cargo run --release -p senku-studio --example
+memory_probe` opens a window containing a single label and already measures
+about 99 MB on the same machine (winit + glow + the Windows OpenGL driver
+working set). SenkuStudio adds roughly 26 MB on top of that floor: three
+system font files kept in the egui font atlas, the demo catalog and the
+1 MiB page cache. The engine itself is negligible — the CLI, which links the
+same `senkudb-core` crate, stays at 6.2 MB.
+
+Options that would close the gap, in order of effect: ship a subsetted font
+atlas instead of the three system faces, switch the renderer backend, or
+move the studio to a separate process with a shared-memory result channel.

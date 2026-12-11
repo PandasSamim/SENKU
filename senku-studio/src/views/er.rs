@@ -255,6 +255,12 @@ impl ErState {
 }
 
 pub fn central(app: &mut StudioApp, ui: &mut Ui) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| body(app, ui));
+}
+
+fn body(app: &mut StudioApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(theme::title("ER Diagram Designer"));
@@ -562,6 +568,16 @@ fn palette(app: &mut StudioApp, ui: &mut Ui) {
     });
 }
 
+fn entity_accent(entity: &Entity) -> egui::Color32 {
+    if entity.parent.is_some() {
+        theme::VIOLET
+    } else if entity.kind == EntityKind::Weak {
+        theme::AMBER
+    } else {
+        theme::BLUE
+    }
+}
+
 fn canvas(app: &mut StudioApp, ui: &mut Ui) {
     theme::card().show(ui, |ui| {
         let available = ui.available_size();
@@ -569,25 +585,18 @@ fn canvas(app: &mut StudioApp, ui: &mut Ui) {
         let rect = response.rect;
         painter.rect_filled(
             rect,
-            egui::CornerRadius::same(8),
-            theme::BG.gamma_multiply(1.4),
+            egui::CornerRadius::same(theme::RADIUS_CARD),
+            egui::Color32::from_rgb(10, 14, 20),
         );
 
-        // Grid background.
-        let spacing = 28.0_f32;
-        let mut x = rect.left() - (app.er.pan_offset.x % spacing);
-        while x < rect.right() {
-            let mut y = rect.top() - (app.er.pan_offset.y % spacing);
-            while y < rect.bottom() {
-                painter.circle_filled(
-                    egui::pos2(x, y) + app.er.pan_offset,
-                    1.0,
-                    theme::BORDER.gamma_multiply(0.5),
-                );
-                y += spacing;
-            }
-            x += spacing;
-        }
+        // Subtle dot-grid background that pans with the canvas.
+        theme::dot_grid(
+            &painter,
+            rect,
+            26.0,
+            app.er.pan_offset,
+            theme::BORDER.gamma_multiply(0.55),
+        );
 
         // Pan with drag on empty space.
         if response.dragged() && app.er.dragging.is_none() {
@@ -595,48 +604,59 @@ fn canvas(app: &mut StudioApp, ui: &mut Ui) {
         }
 
         let offset = app.er.pan_offset;
-        // Relationships first (under the boxes).
+
+        // Relationships first, under the boxes: smooth bezier connectors.
         for relationship in &app.er.relationships {
             let from = app.er.entities.iter().find(|e| e.name == relationship.from);
             let to = app.er.entities.iter().find(|e| e.name == relationship.to);
             let (Some(from), Some(to)) = (from, to) else {
                 continue;
             };
-            let start = from.position + offset + Vec2::new(90.0, 26.0);
-            let end = to.position + offset + Vec2::new(90.0, 26.0);
+            let start = from.position + offset + Vec2::new(95.0, 27.0);
+            let end = to.position + offset + Vec2::new(95.0, 27.0);
             let color = if relationship.identifying {
-                theme::VIOLET
+                theme::AMBER
             } else {
-                theme::BORDER
+                theme::BORDER.gamma_multiply(1.5)
             };
-            painter.line_segment(
-                [start, end],
-                Stroke::new(
-                    if relationship.identifying {
-                        2.0_f32
-                    } else {
-                        1.4_f32
-                    },
+            let width = if relationship.identifying { 2.0 } else { 1.5 };
+            theme::connector(&painter, start, end, color, width, true);
+
+            // Endpoint cardinality badges.
+            let endpoint = |painter: &egui::Painter, center: egui::Pos2, label: &str| {
+                painter.circle_filled(center, 9.0, theme::SURFACE);
+                painter.circle_stroke(center, 9.0, Stroke::new(1.0_f32, color));
+                painter.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(9.5),
                     color,
-                ),
+                );
+            };
+            endpoint(&painter, start, relationship.left.label());
+            endpoint(&painter, end, relationship.right.label());
+
+            // Relationship label pill at the midpoint.
+            let mid = egui::Pos2::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
+            let label = format!(
+                "{} {}:{}",
+                relationship.name,
+                relationship.left.label(),
+                relationship.right.label()
             );
-            painter.text(
-                egui::pos2((start.x + end.x) * 0.5, (start.y + end.y) * 0.5),
-                egui::Align2::CENTER_CENTER,
-                format!(
-                    "{} {}:{}{}",
-                    relationship.name,
-                    relationship.left.label(),
-                    relationship.right.label(),
-                    if relationship.identifying {
-                        " (id)"
-                    } else {
-                        ""
-                    }
-                ),
-                egui::FontId::proportional(10.5),
-                color,
+            let galley =
+                painter.layout_no_wrap(label, egui::FontId::proportional(10.0), theme::TEXT);
+            let pad = Vec2::new(7.0, 3.0);
+            let pill = Rect::from_center_size(mid, galley.size() + pad * 2.0);
+            painter.rect_filled(pill, egui::CornerRadius::same(5), theme::SURFACE);
+            painter.rect_stroke(
+                pill,
+                egui::CornerRadius::same(5),
+                Stroke::new(1.0_f32, theme::BORDER),
+                egui::StrokeKind::Inside,
             );
+            painter.galley(pill.min + pad, galley, theme::TEXT);
         }
 
         // ISA hierarchies.
@@ -647,112 +667,156 @@ fn canvas(app: &mut StudioApp, ui: &mut Ui) {
             let Some(parent_entity) = app.er.entities.iter().find(|e| &e.name == parent) else {
                 continue;
             };
-            let start = entity.position + offset + Vec2::new(90.0, 0.0);
-            let end = parent_entity.position + offset + Vec2::new(90.0, 52.0);
-            painter.line_segment(
-                [start, end],
-                Stroke::new(1.6_f32, theme::ACCENT.gamma_multiply(0.8)),
+            let start = entity.position + offset + Vec2::new(95.0, 0.0);
+            let end = parent_entity.position + offset + Vec2::new(95.0, 54.0);
+            theme::connector(
+                &painter,
+                start,
+                end,
+                theme::VIOLET.gamma_multiply(0.85),
+                1.6,
+                false,
             );
             painter.text(
-                end,
-                egui::Align2::LEFT_BOTTOM,
+                end + Vec2::new(8.0, 0.0),
+                egui::Align2::LEFT_CENTER,
                 "ISA",
-                egui::FontId::proportional(10.0),
-                theme::ACCENT,
+                egui::FontId::proportional(9.5),
+                theme::VIOLET,
             );
         }
 
-        // Entities.
+        // Entities: elevated cards with coloured header bars.
         let entities = app.er.entities.clone();
         for (index, entity) in entities.iter().enumerate() {
-            let width = 180.0;
-            let header = 26.0;
-            let row = 18.0;
-            let height = header + entity.attributes.len() as f32 * row + 8.0;
+            let width = 190.0;
+            let header = 28.0;
+            let row = 20.0;
+            let padding = 9.0;
+            let height = header + entity.attributes.len() as f32 * row + padding;
             let box_rect = Rect::from_min_size(entity.position + offset, Vec2::new(width, height));
-            let weak = entity.kind == EntityKind::Weak;
-            let fill = if weak {
-                theme::CARD.gamma_multiply(1.05)
-            } else {
-                theme::CARD
-            };
-            painter.rect_filled(box_rect, egui::CornerRadius::same(8), fill);
-            if weak {
-                // Double rectangle marks a weak entity.
-                let inner = box_rect.shrink(3.0);
-                painter.rect_stroke(
-                    inner,
-                    egui::CornerRadius::same(6),
-                    Stroke::new(1.0_f32, theme::VIOLET.gamma_multiply(0.7)),
-                    egui::StrokeKind::Middle,
-                );
-            }
+            let accent = entity_accent(entity);
             let selected = app.er.selected == Some(index);
-            painter.rect_stroke(
+
+            // Shadow + body.
+            theme::shadow(&painter, box_rect, theme::RADIUS_CARD as f32, 1.0);
+            painter.rect_filled(
                 box_rect,
-                egui::CornerRadius::same(8),
-                Stroke::new(
-                    if selected { 2.0_f32 } else { 1.2_f32 },
-                    if selected {
-                        theme::ACCENT
-                    } else {
-                        entity.kind.color()
-                    },
-                ),
-                egui::StrokeKind::Middle,
+                egui::CornerRadius::same(theme::RADIUS_CARD),
+                theme::CARD,
             );
-            let header_rect = Rect::from_min_size(box_rect.min, Vec2::new(width, header));
+
+            // Header bar.
+            let header_rect =
+                Rect::from_min_size(box_rect.min, Vec2::new(width, header)).intersect(box_rect);
             painter.rect_filled(
                 header_rect,
-                egui::CornerRadius::same(8),
-                entity.kind.color().gamma_multiply(0.22),
+                egui::CornerRadius {
+                    nw: theme::RADIUS_CARD,
+                    ne: theme::RADIUS_CARD,
+                    sw: 0,
+                    se: 0,
+                },
+                accent.gamma_multiply(0.2),
             );
             painter.rect_filled(
                 Rect::from_min_size(
-                    egui::pos2(box_rect.min.x, box_rect.min.y + header - 6.0),
-                    Vec2::new(width, 6.0),
+                    egui::pos2(box_rect.left(), header_rect.bottom() - 1.5),
+                    Vec2::new(width, 1.5),
                 ),
                 egui::CornerRadius::ZERO,
-                entity.kind.color().gamma_multiply(0.22),
+                accent.gamma_multiply(0.7),
             );
+
+            if entity.kind == EntityKind::Weak {
+                // Double rectangle marks a weak entity.
+                painter.rect_stroke(
+                    box_rect.shrink(3.0),
+                    egui::CornerRadius::same(6),
+                    Stroke::new(1.0_f32, theme::AMBER.gamma_multiply(0.7)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            painter.rect_stroke(
+                box_rect,
+                egui::CornerRadius::same(theme::RADIUS_CARD),
+                Stroke::new(
+                    if selected { 2.0_f32 } else { 1.0_f32 },
+                    if selected {
+                        theme::ACCENT
+                    } else {
+                        theme::BORDER
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+
             painter.text(
-                egui::pos2(box_rect.min.x + 10.0, box_rect.min.y + header / 2.0),
+                egui::pos2(box_rect.left() + 12.0, header_rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 entity.name.clone(),
-                egui::FontId::proportional(13.0),
+                egui::FontId {
+                    family: theme::display_font().family,
+                    size: 12.5,
+                },
                 theme::TEXT,
             );
             painter.text(
-                egui::pos2(box_rect.max.x - 8.0, box_rect.min.y + header / 2.0),
+                egui::pos2(box_rect.right() - 10.0, header_rect.center().y),
                 egui::Align2::RIGHT_CENTER,
-                entity.kind.label(),
-                egui::FontId::proportional(9.5),
-                entity.kind.color(),
+                if entity.parent.is_some() {
+                    "isa"
+                } else {
+                    entity.kind.label()
+                },
+                egui::FontId {
+                    family: theme::body_font().family,
+                    size: 9.5,
+                },
+                accent,
             );
+
             for (attribute_index, attribute) in entity.attributes.iter().enumerate() {
-                let y = box_rect.min.y + header + attribute_index as f32 * row + row / 2.0;
+                let y = box_rect.top() + header + attribute_index as f32 * row + row / 2.0;
+                if attribute_index % 2 == 1 {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            egui::pos2(box_rect.left() + 1.0, y - row / 2.0),
+                            Vec2::new(box_rect.width() - 2.0, row),
+                        ),
+                        egui::CornerRadius::ZERO,
+                        egui::Color32::from_rgb(255, 255, 255).gamma_multiply(0.018),
+                    );
+                }
+                let marker = attribute.kind.marker();
+                if !marker.is_empty() {
+                    painter.text(
+                        egui::pos2(box_rect.left() + 12.0, y),
+                        egui::Align2::LEFT_CENTER,
+                        marker,
+                        egui::FontId::proportional(10.0),
+                        attribute.kind.color(),
+                    );
+                }
                 painter.text(
-                    egui::pos2(box_rect.min.x + 14.0, y),
-                    egui::Align2::LEFT_CENTER,
-                    attribute.kind.marker(),
-                    egui::FontId::proportional(11.0),
-                    attribute.kind.color(),
-                );
-                painter.text(
-                    egui::pos2(box_rect.min.x + 30.0, y),
+                    egui::pos2(box_rect.left() + 34.0, y),
                     egui::Align2::LEFT_CENTER,
                     attribute.name.clone(),
-                    egui::FontId::proportional(11.5),
+                    egui::FontId {
+                        family: theme::body_font().family,
+                        size: 11.5,
+                    },
                     theme::TEXT,
                 );
                 painter.text(
-                    egui::pos2(box_rect.max.x - 10.0, y),
+                    egui::pos2(box_rect.right() - 10.0, y),
                     egui::Align2::RIGHT_CENTER,
                     attribute.data_type.clone(),
-                    egui::FontId::proportional(10.0),
+                    egui::FontId::monospace(9.5),
                     theme::MUTED,
                 );
             }
+
             let response = ui.interact(
                 box_rect,
                 ui.id().with(("entity", index)),
@@ -778,7 +842,7 @@ fn canvas(app: &mut StudioApp, ui: &mut Ui) {
                 app.er.entities.iter().position(|entity| {
                     let box_rect = Rect::from_min_size(
                         entity.position + offset,
-                        Vec2::new(180.0, 26.0 + entity.attributes.len() as f32 * 18.0 + 8.0),
+                        Vec2::new(190.0, 28.0 + entity.attributes.len() as f32 * 20.0 + 9.0),
                     );
                     box_rect.contains(click)
                 })

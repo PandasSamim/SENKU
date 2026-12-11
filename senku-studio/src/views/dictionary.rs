@@ -3,8 +3,8 @@
 
 use crate::app::{StatusKind, StudioApp};
 use crate::theme;
-use eframe::egui::{self, Align, Layout, RichText, Ui};
-use senkudb_core::catalog::Privilege;
+use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
+use senkudb_core::catalog::{ConstraintKind, Privilege};
 use senkudb_core::value::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,11 +30,13 @@ struct Preview {
 }
 
 pub struct DictionaryState {
-    search: String,
+    pub search: String,
     selected: Option<Selection>,
     tab: DetailTab,
     system_table: String,
     preview: Option<Preview>,
+    /// Table names whose column list is expanded in the schema tree.
+    expanded: Vec<String>,
 }
 
 impl Default for DictionaryState {
@@ -45,6 +47,7 @@ impl Default for DictionaryState {
             tab: DetailTab::Objects,
             system_table: "SYS_TABLES".to_string(),
             preview: None,
+            expanded: Vec::new(),
         }
     }
 }
@@ -59,111 +62,336 @@ impl DictionaryState {
         self.tab = DetailTab::Objects;
         self.preview = None;
     }
+
+    fn is_expanded(&self, name: &str) -> bool {
+        self.expanded.iter().any(|entry| entry == name)
+    }
+
+    fn toggle(&mut self, name: &str) {
+        if let Some(position) = self.expanded.iter().position(|entry| entry == name) {
+            self.expanded.remove(position);
+        } else {
+            self.expanded.push(name.to_string());
+        }
+    }
+}
+
+/// One column row rendered under an expanded table in the schema tree.
+struct TreeColumn {
+    name: String,
+    data_type: String,
+    primary: bool,
+    foreign: bool,
+}
+
+/// One table row of the schema tree.
+struct TreeTable {
+    name: String,
+    rows: u64,
+    columns: Vec<TreeColumn>,
+}
+
+/// A custom tree row: optional disclosure chevron, optional icon, label and a
+/// right-aligned metadata caption.
+#[allow(clippy::too_many_arguments)]
+fn tree_row(
+    ui: &mut Ui,
+    depth: f32,
+    expanded: Option<bool>,
+    icon: Option<theme::Icon>,
+    label: &str,
+    meta: &str,
+    selected: bool,
+    color: Color32,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+    if selected {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            theme::ACCENT.gamma_multiply(0.14),
+        );
+    } else if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), theme::CARD_ALT);
+    }
+    let painter = ui.painter().with_clip_rect(rect);
+    let mut x = rect.left() + 4.0 + depth * 12.0;
+    if let Some(open) = expanded {
+        let center = egui::pos2(x + 6.0, rect.center().y);
+        let r = 3.0;
+        let points = if open {
+            vec![
+                center + egui::vec2(-r, -r * 0.5),
+                center + egui::vec2(0.0, r * 0.6),
+                center + egui::vec2(r, -r * 0.5),
+            ]
+        } else {
+            vec![
+                center + egui::vec2(-r * 0.5, -r),
+                center + egui::vec2(r * 0.6, 0.0),
+                center + egui::vec2(-r * 0.5, r),
+            ]
+        };
+        painter.add(egui::epaint::Shape::line(
+            points,
+            egui::epaint::PathStroke::new(1.3_f32, theme::MUTED),
+        ));
+        x += 15.0;
+    }
+    if let Some(icon) = icon {
+        theme::draw_icon(
+            &painter,
+            icon,
+            egui::pos2(x + 7.0, rect.center().y),
+            13.0,
+            if selected { theme::ACCENT } else { color },
+        );
+        x += 19.0;
+    }
+    painter.text(
+        egui::pos2(x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        eframe::egui::FontId {
+            family: theme::body_font().family,
+            size: 12.5,
+        },
+        if selected { theme::ACCENT } else { theme::TEXT },
+    );
+    if !meta.is_empty() {
+        painter.text(
+            rect.right_center() - egui::vec2(8.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            meta,
+            eframe::egui::FontId {
+                family: theme::body_font().family,
+                size: 10.5,
+            },
+            theme::MUTED,
+        );
+    }
+    response
 }
 
 pub fn sidebar(app: &mut StudioApp, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.label(theme::muted("FILTER"));
-        ui.add(
-            egui::TextEdit::singleline(&mut app.dict.search)
-                .hint_text("table, view, index...")
-                .desired_width(f32::INFINITY),
-        );
-    });
-    ui.add_space(8.0);
     let needle = app.dict.search.trim().to_ascii_lowercase();
+
+    // Snapshot the catalog into owned rows so the tree can be rendered while
+    // the view state is mutated.
+    let tables: Vec<TreeTable> = {
+        let catalog = &app.session.db.catalog;
+        catalog
+            .show_tables()
+            .into_iter()
+            .filter(|t| needle.is_empty() || t.name.contains(&needle))
+            .map(|table| {
+                let constraints = catalog.constraints_for(&table.name);
+                let mut primary = Vec::new();
+                let mut foreign = Vec::new();
+                for constraint in &constraints {
+                    match constraint.kind {
+                        ConstraintKind::PrimaryKey => {
+                            primary.extend(constraint.columns.iter().cloned());
+                        }
+                        ConstraintKind::ForeignKey => {
+                            foreign.extend(constraint.columns.iter().cloned());
+                        }
+                        _ => {}
+                    }
+                }
+                TreeTable {
+                    name: table.name.clone(),
+                    rows: catalog.row_count(&table.name),
+                    columns: table
+                        .columns
+                        .iter()
+                        .map(|column| TreeColumn {
+                            name: column.name.clone(),
+                            data_type: column.data_type.to_string(),
+                            primary: primary.iter().any(|c| c == &column.name),
+                            foreign: foreign.iter().any(|c| c == &column.name),
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    };
+    let views: Vec<(String, usize)> = app
+        .session
+        .db
+        .catalog
+        .show_views()
+        .into_iter()
+        .map(|v| (v.name.clone(), v.columns.len()))
+        .filter(|(name, _)| needle.is_empty() || name.contains(&needle))
+        .collect();
+    let indexes: Vec<(String, String)> = app
+        .session
+        .db
+        .catalog
+        .indexes
+        .values()
+        .map(|i| (i.name.clone(), i.table.clone()))
+        .filter(|(name, table)| {
+            needle.is_empty() || name.contains(&needle) || table.contains(&needle)
+        })
+        .collect();
+    let users: Vec<(String, bool)> = app
+        .session
+        .db
+        .catalog
+        .users
+        .values()
+        .map(|u| (u.username.clone(), u.is_admin()))
+        .filter(|(name, _)| needle.is_empty() || name.contains(&needle))
+        .collect();
 
     egui::ScrollArea::vertical()
         .id_salt("dictionary_tree")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let catalog = &app.session.db.catalog;
-            let tables: Vec<(String, u64, String)> = catalog
-                .show_tables()
-                .into_iter()
-                .map(|t| {
-                    (
-                        t.name.clone(),
-                        catalog.row_count(&t.name),
-                        t.table_type.label().to_string(),
-                    )
-                })
-                .filter(|(name, _, _)| needle.is_empty() || name.contains(&needle))
-                .collect();
-            let views: Vec<(String, usize)> = catalog
-                .show_views()
-                .into_iter()
-                .map(|v| (v.name.clone(), v.columns.len()))
-                .filter(|(name, _)| needle.is_empty() || name.contains(&needle))
-                .collect();
-            let indexes: Vec<(String, String)> = catalog
-                .indexes
-                .values()
-                .map(|i| (i.name.clone(), i.table.clone()))
-                .filter(|(name, table)| {
-                    needle.is_empty() || name.contains(&needle) || table.contains(&needle)
-                })
-                .collect();
-            let users: Vec<(String, bool)> = catalog
-                .users
-                .values()
-                .map(|u| (u.username.clone(), u.is_admin()))
-                .filter(|(name, _)| needle.is_empty() || name.contains(&needle))
-                .collect();
+            ui.horizontal(|ui| {
+                theme::section(ui, "Tables");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::caption(format!("{}", tables.len())));
+                });
+            });
+            ui.add_space(2.0);
+            for table in &tables {
+                let expanded = app.dict.is_expanded(&table.name);
+                let selected = app.dict.selected == Some(Selection::Table(table.name.clone()));
+                let response = tree_row(
+                    ui,
+                    0.0,
+                    Some(expanded),
+                    Some(theme::Icon::Table),
+                    &table.name,
+                    &format!("{} rows", table.rows),
+                    selected,
+                    theme::ACCENT,
+                );
+                if response.clicked() {
+                    app.dict.toggle(&table.name);
+                    app.dict.select(Selection::Table(table.name.clone()));
+                }
+                if expanded {
+                    for column in &table.columns {
+                        let mut meta = column.data_type.clone();
+                        if column.primary {
+                            meta = format!("PK · {}", column.data_type);
+                        } else if column.foreign {
+                            meta = format!("FK · {}", column.data_type);
+                        }
+                        let icon = if column.primary {
+                            theme::Icon::Key
+                        } else {
+                            theme::Icon::Grid
+                        };
+                        let color = if column.primary {
+                            theme::AMBER
+                        } else if column.foreign {
+                            theme::BLUE
+                        } else {
+                            theme::MUTED
+                        };
+                        tree_row(ui, 1.0, None, Some(icon), &column.name, &meta, false, color);
+                    }
+                    ui.add_space(2.0);
+                }
+            }
+            if tables.is_empty() {
+                ui.label(theme::muted("No tables match the filter."));
+            }
 
-            theme::layer_label(
-                ui,
-                "EXTERNAL LAYER",
-                theme::VIOLET,
-                views.len() + users.len(),
-            );
-            ui.label(theme::muted("views, users and privileges"));
-            ui.add_space(3.0);
-            for (name, columns) in views {
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                theme::section(ui, "Views");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::caption(format!("{}", views.len())));
+                });
+            });
+            ui.add_space(2.0);
+            for (name, columns) in &views {
                 let selected = app.dict.selected == Some(Selection::View(name.clone()));
-                if theme::list_row(ui, selected, &name, &format!("view · {columns} col")).clicked()
+                if tree_row(
+                    ui,
+                    0.0,
+                    None,
+                    Some(theme::Icon::View),
+                    name,
+                    &format!("{columns} col"),
+                    selected,
+                    theme::VIOLET,
+                )
+                .clicked()
                 {
-                    app.dict.select(Selection::View(name));
-                }
-            }
-            for (name, admin) in users {
-                let selected = app.dict.selected == Some(Selection::User(name.clone()));
-                let role = if admin { "DBA" } else { "user" };
-                if theme::list_row(ui, selected, &name, role).clicked() {
-                    app.dict.select(Selection::User(name));
+                    app.dict.select(Selection::View(name.clone()));
                 }
             }
 
             ui.add_space(12.0);
-            theme::layer_label(ui, "CONCEPTUAL LAYER", theme::ACCENT, tables.len());
-            ui.label(theme::muted("tables, columns and constraints"));
-            ui.add_space(3.0);
-            for (name, rows, kind) in tables {
-                let selected = app.dict.selected == Some(Selection::Table(name.clone()));
-                let meta = format!("{rows} rows · {kind}");
-                if theme::list_row(ui, selected, &name, &meta).clicked() {
-                    app.dict.select(Selection::Table(name));
-                }
-            }
-
-            ui.add_space(12.0);
-            theme::layer_label(ui, "PHYSICAL LAYER", theme::AMBER, indexes.len());
-            ui.label(theme::muted("heap pages and access paths"));
-            ui.add_space(3.0);
-            for (name, table) in indexes {
+            ui.horizontal(|ui| {
+                theme::section(ui, "Indexes");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::caption(format!("{}", indexes.len())));
+                });
+            });
+            ui.add_space(2.0);
+            for (name, table) in &indexes {
                 let selected = app.dict.selected == Some(Selection::Index(name.clone()));
-                if theme::list_row(ui, selected, &name, &format!("on {table}")).clicked() {
-                    app.dict.select(Selection::Index(name));
+                if tree_row(
+                    ui,
+                    0.0,
+                    None,
+                    Some(theme::Icon::Index),
+                    name,
+                    &format!("on {table}"),
+                    selected,
+                    theme::AMBER,
+                )
+                .clicked()
+                {
+                    app.dict.select(Selection::Index(name.clone()));
                 }
             }
-            if app.dict.search.is_empty() && app.session.db.catalog.tables.is_empty() {
-                ui.add_space(8.0);
-                ui.label(theme::muted("No user tables yet."));
+
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                theme::section(ui, "Users");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(theme::caption(format!("{}", users.len())));
+                });
+            });
+            ui.add_space(2.0);
+            for (name, admin) in &users {
+                let selected = app.dict.selected == Some(Selection::User(name.clone()));
+                if tree_row(
+                    ui,
+                    0.0,
+                    None,
+                    Some(theme::Icon::User),
+                    name,
+                    if *admin { "DBA" } else { "user" },
+                    selected,
+                    if *admin { theme::VIOLET } else { theme::BLUE },
+                )
+                .clicked()
+                {
+                    app.dict.select(Selection::User(name.clone()));
+                }
             }
         });
 }
 
 pub fn central(app: &mut StudioApp, ui: &mut Ui) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| body(app, ui));
+}
+
+fn body(app: &mut StudioApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(theme::title("Data Dictionary"));
@@ -172,11 +400,11 @@ pub fn central(app: &mut StudioApp, ui: &mut Ui) {
             ));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            theme::pill(ui, "LIVE CATALOG", theme::ACCENT);
+            theme::badge(ui, "LIVE CATALOG", theme::ACCENT);
             ui.add_space(4.0);
             let tables = app.session.db.catalog.show_tables().len();
             let views = app.session.db.catalog.show_views().len();
-            ui.label(theme::muted(format!("{tables} tables · {views} views")));
+            ui.label(theme::caption(format!("{tables} tables · {views} views")));
         });
     });
     ui.add_space(12.0);

@@ -319,6 +319,12 @@ impl NormalizationState {
 }
 
 pub fn central(app: &mut StudioApp, ui: &mut Ui) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| body(app, ui));
+}
+
+fn body(app: &mut StudioApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(theme::title("Normalization Analyzer"));
@@ -528,20 +534,26 @@ fn results(app: &mut StudioApp, ui: &mut Ui) {
         if analysis.candidate_keys.is_empty() {
             ui.label(theme::muted("none"));
         } else {
-            for key in &analysis.candidate_keys {
-                ui.label(theme::mono(theory::set_text(key)));
-            }
+            ui.horizontal_wrapped(|ui| {
+                for key in &analysis.candidate_keys {
+                    theme::badge(ui, &theory::set_text(key), theme::VIOLET);
+                }
+            });
         }
         ui.add_space(6.0);
         theme::section(ui, "Prime attributes");
         ui.add_space(4.0);
-        ui.label(theme::mono(theory::set_text(&analysis.primes)));
+        theme::code_frame().show(ui, |ui| {
+            ui.label(theme::mono(theory::set_text(&analysis.primes)));
+        });
         ui.add_space(6.0);
         theme::section(ui, "Minimal cover");
         ui.add_space(4.0);
-        for fd in &analysis.cover {
-            ui.label(theme::mono(fd.to_string()));
-        }
+        theme::code_frame().show(ui, |ui| {
+            for fd in &analysis.cover {
+                ui.label(theme::mono(fd.to_string()));
+            }
+        });
     });
 
     ui.add_space(8.0);

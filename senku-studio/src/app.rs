@@ -1,10 +1,13 @@
-//! Application shell: top bar, workspace navigation, status bar and sign-in.
+//! Application shell: header bar, activity rail, schema drawer, status bar
+//! and the sign-in window that hosts the whole workspace.
 
 use crate::session::Session;
 use crate::theme;
 use crate::views;
 use crate::LaunchOptions;
-use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, Margin, RichText};
+use eframe::egui::{
+    self, Align, Align2, Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, Vec2,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum StudioView {
@@ -15,6 +18,47 @@ pub enum StudioView {
     Normalization,
     Storage,
     Workbook,
+}
+
+impl StudioView {
+    /// The label used in the activity rail tooltip.
+    pub fn label(self) -> &'static str {
+        match self {
+            StudioView::Dictionary => "Data dictionary",
+            StudioView::Editor => "SQL editor",
+            StudioView::ErDiagram => "ER designer",
+            StudioView::Algebra => "Relational algebra",
+            StudioView::Normalization => "Normalization",
+            StudioView::Storage => "Storage & B+tree",
+            StudioView::Workbook => "Practical workbook",
+        }
+    }
+
+    /// The vector icon used in the activity rail.
+    pub fn icon(self) -> theme::Icon {
+        match self {
+            StudioView::Dictionary => theme::Icon::Database,
+            StudioView::Editor => theme::Icon::Editor,
+            StudioView::ErDiagram => theme::Icon::Diagram,
+            StudioView::Algebra => theme::Icon::Algebra,
+            StudioView::Normalization => theme::Icon::Normalize,
+            StudioView::Storage => theme::Icon::Storage,
+            StudioView::Workbook => theme::Icon::Labs,
+        }
+    }
+
+    /// Every view, in rail order.
+    pub fn all() -> [StudioView; 7] {
+        [
+            StudioView::Dictionary,
+            StudioView::Editor,
+            StudioView::ErDiagram,
+            StudioView::Algebra,
+            StudioView::Normalization,
+            StudioView::Storage,
+            StudioView::Workbook,
+        ]
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +93,8 @@ pub struct StudioApp {
     pub labs: views::labs::LabsState,
     pub login: LoginForm,
     pub show_login: bool,
+    /// Whether the schema drawer is expanded next to the activity rail.
+    pub show_schema: bool,
 }
 
 impl StudioApp {
@@ -85,6 +131,7 @@ impl StudioApp {
                 error: None,
             },
             show_login: false,
+            show_schema: true,
         }
     }
 
@@ -95,103 +142,96 @@ impl StudioApp {
         };
     }
 
+    /// Open the sign-in window, pre-filled with the current user.
+    fn open_login(&mut self) {
+        self.login.username = self.session.user_name();
+        self.login.password.clear();
+        self.login.error = None;
+        self.show_login = true;
+    }
+
+    // -----------------------------------------------------------------
+    // Header
+    // -----------------------------------------------------------------
+
     fn top_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("top_bar")
-            .exact_height(54.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::PANEL)
-                    .inner_margin(Margin::symmetric(16, 8)),
-            )
+            .exact_height(44.0)
+            .frame(Frame::new().fill(theme::SURFACE))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (logo, _) =
-                        ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(logo, egui::CornerRadius::same(8), theme::ACCENT);
-                    ui.painter().text(
-                        logo.center(),
-                        Align2::CENTER_CENTER,
-                        "S",
-                        FontId::proportional(19.0),
-                        Color32::from_rgb(7, 18, 20),
-                    );
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.add_space(1.0);
-                        ui.label(
-                            RichText::new("SENKU STUDIO")
-                                .size(15.0)
-                                .strong()
-                                .color(theme::TEXT),
-                        );
-                        ui.label(theme::muted("native SenkuDB workspace"));
-                    });
-                    ui.add_space(14.0);
-                    ui.separator();
-                    ui.add_space(6.0);
-                    ui.vertical(|ui| {
-                        ui.label(theme::muted("DATABASE"));
-                        ui.label(
-                            RichText::new(self.session.label())
-                                .size(12.5)
-                                .color(theme::TEXT),
-                        );
-                    });
+                    ui.add_space(12.0);
+                    brand_badge(ui);
+                    ui.add_space(10.0);
+                    database_pill(ui, &self.session.label());
                     ui.add_space(8.0);
-                    theme::pill(ui, "IN-PROCESS", theme::VIOLET);
 
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(theme::subtle_button("Switch user")).clicked() {
-                            self.login.username = self.session.user_name();
-                            self.login.password.clear();
-                            self.login.error = None;
-                            self.show_login = true;
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Run Query")
+                                        .font(theme::body_font())
+                                        .size(theme::SIZE_BUTTON)
+                                        .color(Color32::from_rgb(4, 20, 18)),
+                                )
+                                .fill(theme::ACCENT)
+                                .stroke(Stroke::new(1.0_f32, theme::ACCENT))
+                                .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL)),
+                            )
+                            .on_hover_text("Execute the active statement (Ctrl+Enter)")
+                            .clicked()
+                        {
+                            self.view = StudioView::Editor;
+                            views::editor::run_active(self);
                         }
-                        ui.add_space(6.0);
-                        let users: Vec<String> =
-                            self.session.db.catalog.users.keys().cloned().collect();
-                        let current =
-                            format!("{} · {}", self.session.user_name(), self.session.role());
-                        let color = if self.session.is_admin() {
-                            theme::VIOLET
-                        } else {
-                            theme::BLUE
-                        };
-                        egui::ComboBox::from_id_salt("user_switcher")
-                            .selected_text(RichText::new(current).size(12.5).color(color))
-                            .width(150.0)
-                            .show_ui(ui, |ui| {
-                                for user in users {
-                                    if ui.selectable_label(false, &user).clicked() {
-                                        self.login.username = user;
-                                        self.login.password.clear();
-                                        self.login.error = None;
-                                        self.show_login = true;
-                                    }
-                                }
-                            });
-                        ui.add_space(8.0);
-                        if ui.add(theme::subtle_button("Refresh")).clicked() {
+                        ui.add_space(4.0);
+                        ui.label(theme::caption("Ctrl+Enter"));
+                        ui.add_space(10.0);
+                        theme::toolbar_divider(ui);
+                        ui.add_space(10.0);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Refresh")
+                                        .font(theme::body_font())
+                                        .size(theme::SIZE_BUTTON)
+                                        .color(theme::TEXT),
+                                )
+                                .fill(theme::CARD_ALT)
+                                .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                                .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL)),
+                            )
+                            .clicked()
+                        {
                             self.dict.invalidate();
+                            views::labs::invalidate(self);
                             self.set_status(
                                 "Catalog and storage statistics refreshed",
                                 StatusKind::Success,
                             );
                         }
+                        ui.add_space(8.0);
+                        user_badge(ui, self);
                     });
                 });
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    egui::Rangef::new(rect.left(), rect.right()),
+                    rect.bottom(),
+                    theme::hairline(),
+                );
             });
     }
 
+    // -----------------------------------------------------------------
+    // Status bar
+    // -----------------------------------------------------------------
+
     fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status_bar")
-            .exact_height(28.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::PANEL)
-                    .inner_margin(Margin::symmetric(14, 4)),
-            )
+            .exact_height(26.0)
+            .frame(Frame::new().fill(theme::SURFACE))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let color = match self.status.kind {
@@ -202,86 +242,103 @@ impl StudioApp {
                     theme::dot(ui, color);
                     ui.label(
                         RichText::new(&self.status.text)
+                            .font(theme::body_font())
                             .size(11.5)
                             .color(theme::MUTED),
                     );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(theme::muted("native GPU · eframe/egui · no server"));
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(theme::caption("native GPU · eframe/egui · no server"));
                     });
                 });
             });
     }
 
-    fn side_bar(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("workspace_rail")
-            .resizable(true)
-            .default_width(288.0)
-            .width_range(240.0..=430.0)
-            .frame(theme::panel_frame())
+    // -----------------------------------------------------------------
+    // Activity rail
+    // -----------------------------------------------------------------
+
+    fn activity_rail(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("activity_rail")
+            .exact_width(48.0)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(theme::BG)
+                    .inner_margin(Margin::symmetric(6, 10)),
+            )
             .show(ctx, |ui| {
-                theme::section(ui, "Workspace");
-                ui.add_space(4.0);
-                let response = theme::nav_item(
-                    ui,
-                    self.view == StudioView::Dictionary,
-                    "Data Dictionary",
-                    "SYS",
-                );
-                if response.clicked() {
-                    self.view = StudioView::Dictionary;
-                }
-                let response =
-                    theme::nav_item(ui, self.view == StudioView::Editor, "SQL Editor", "CSV");
-                if response.clicked() {
-                    self.view = StudioView::Editor;
-                }
-                let response =
-                    theme::nav_item(ui, self.view == StudioView::ErDiagram, "ER Designer", "ERD");
-                if response.clicked() {
-                    self.view = StudioView::ErDiagram;
-                }
-                let response = theme::nav_item(
-                    ui,
-                    self.view == StudioView::Algebra,
-                    "Algebra & Calculus",
-                    "RA",
-                );
-                if response.clicked() {
-                    self.view = StudioView::Algebra;
-                }
-                let response = theme::nav_item(
-                    ui,
-                    self.view == StudioView::Normalization,
-                    "Normalization",
-                    "NF",
-                );
-                if response.clicked() {
-                    self.view = StudioView::Normalization;
-                }
-                let response = theme::nav_item(
-                    ui,
-                    self.view == StudioView::Storage,
-                    "Storage & B+Tree",
-                    "BT",
-                );
-                if response.clicked() {
-                    self.view = StudioView::Storage;
-                }
-                let response = theme::nav_item(
-                    ui,
-                    self.view == StudioView::Workbook,
-                    "Practical Workbook",
-                    "14",
-                );
-                if response.clicked() {
-                    self.view = StudioView::Workbook;
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
+                ui.vertical_centered(|ui| {
+                    let response = theme::rail_item(
+                        ui,
+                        self.show_schema,
+                        theme::Icon::Panel,
+                        "Toggle schema drawer",
+                    );
+                    if response.clicked() {
+                        self.show_schema = !self.show_schema;
+                    }
+                    ui.add_space(10.0);
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(24.0, 1.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::ZERO, theme::BORDER);
+                    ui.add_space(8.0);
+
+                    for view in StudioView::all() {
+                        let response =
+                            theme::rail_item(ui, self.view == view, view.icon(), view.label());
+                        if response.clicked() {
+                            self.view = view;
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+            });
+    }
+
+    // -----------------------------------------------------------------
+    // Schema drawer
+    // -----------------------------------------------------------------
+
+    fn schema_drawer(&mut self, ctx: &egui::Context) {
+        if !self.show_schema {
+            return;
+        }
+        egui::SidePanel::left("schema_drawer")
+            .resizable(true)
+            .default_width(240.0)
+            .width_range(200.0..=430.0)
+            .frame(
+                Frame::new()
+                    .fill(theme::SURFACE)
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(Margin::symmetric(12, 12)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    theme::draw_icon(
+                        ui.painter(),
+                        theme::Icon::Search,
+                        egui::pos2(ui.cursor().min.x + 7.0, ui.cursor().min.y + 10.0),
+                        14.0,
+                        theme::MUTED,
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.dict.search)
+                            .hint_text("Filter schema")
+                            .desired_width(f32::INFINITY)
+                            .frame(true),
+                    );
+                });
+                ui.add_space(10.0);
                 views::dictionary::sidebar(self, ui);
             });
     }
+
+    // -----------------------------------------------------------------
+    // Sign-in
+    // -----------------------------------------------------------------
 
     fn login_window(&mut self, ctx: &egui::Context) {
         if !self.show_login {
@@ -295,33 +352,49 @@ impl StudioApp {
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .frame(theme::card().fill(theme::PANEL))
+            .frame(
+                theme::card()
+                    .fill(theme::SURFACE)
+                    .inner_margin(Margin::symmetric(20, 18)),
+            )
             .show(ctx, |ui| {
-                ui.set_min_width(360.0);
-                ui.label(theme::heading("User login switcher"));
+                ui.set_min_width(380.0);
+                ui.horizontal(|ui| {
+                    theme::draw_icon(
+                        ui.painter(),
+                        theme::Icon::User,
+                        egui::pos2(ui.cursor().min.x + 8.0, ui.cursor().min.y + 10.0),
+                        16.0,
+                        theme::ACCENT,
+                    );
+                    ui.add_space(6.0);
+                    ui.label(theme::heading("User login switcher"));
+                });
                 ui.label(theme::muted(
                     "Switch between the DBA and a standard, read-only user.",
                 ));
-                ui.add_space(10.0);
+                ui.add_space(14.0);
                 egui::Grid::new("login_fields")
                     .num_columns(2)
-                    .spacing([12.0, 8.0])
+                    .spacing([14.0, 10.0])
                     .show(ui, |ui| {
                         ui.label(theme::muted("Username"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.login.username)
-                                .desired_width(200.0),
+                                .desired_width(220.0)
+                                .frame(true),
                         );
                         ui.end_row();
                         ui.label(theme::muted("Password"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.login.password)
                                 .password(true)
-                                .desired_width(200.0),
+                                .desired_width(220.0)
+                                .frame(true),
                         );
                         ui.end_row();
                     });
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.label(theme::muted("Demo accounts"));
                     if ui
@@ -340,10 +413,25 @@ impl StudioApp {
                     }
                 });
                 if let Some(error) = &self.login.error {
-                    ui.add_space(6.0);
-                    ui.colored_label(theme::DANGER, error);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        theme::draw_icon(
+                            ui.painter(),
+                            theme::Icon::Warning,
+                            egui::pos2(ui.cursor().min.x + 7.0, ui.cursor().min.y + 7.0),
+                            14.0,
+                            theme::DANGER,
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(error)
+                                .font(theme::body_font())
+                                .size(12.5)
+                                .color(theme::DANGER),
+                        );
+                    });
                 }
-                ui.add_space(12.0);
+                ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     if ui.add(theme::accent_button("Sign in")).clicked() {
                         submit = true;
@@ -351,8 +439,8 @@ impl StudioApp {
                     if ui.add(theme::subtle_button("Cancel")).clicked() {
                         cancel = true;
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(theme::muted("press Enter to sign in"));
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(theme::caption("press Enter to sign in"));
                     });
                 });
                 if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
@@ -387,17 +475,114 @@ impl StudioApp {
     }
 }
 
+/// The application brand badge shown at the left of the header.
+fn brand_badge(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(24.0, 24.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(7), theme::ACCENT);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "S",
+        FontId {
+            family: theme::body_font().family,
+            size: 14.0,
+        },
+        Color32::from_rgb(4, 20, 18),
+    );
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("SenkuStudio")
+                .font(theme::display_font())
+                .size(15.0)
+                .color(theme::TEXT),
+        );
+        ui.add_space(6.0);
+        ui.label(theme::caption("RDBMS WORKBENCH"));
+    });
+}
+
+/// The active database pill shown in the header.
+fn database_pill(ui: &mut egui::Ui, label: &str) {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        FontId {
+            family: theme::body_font().family,
+            size: 12.5,
+        },
+        theme::TEXT,
+    );
+    let padding = Vec2::new(10.0, 5.0);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + padding * 2.0, egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(6), theme::CARD_ALT);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    theme::draw_icon(
+        ui.painter(),
+        theme::Icon::Database,
+        rect.left_center() + Vec2::new(9.0, 0.0),
+        13.0,
+        theme::ACCENT,
+    );
+    ui.painter().galley(
+        rect.min + Vec2::new(padding.x + 4.0, padding.y),
+        galley,
+        theme::TEXT,
+    );
+}
+
+/// The current user and role badge shown in the header.
+fn user_badge(ui: &mut egui::Ui, app: &mut StudioApp) {
+    let current = format!("{} · {}", app.session.user_name(), app.session.role());
+    let color = if app.session.is_admin() {
+        theme::VIOLET
+    } else {
+        theme::BLUE
+    };
+    let galley = ui.painter().layout_no_wrap(
+        current.clone(),
+        FontId {
+            family: theme::body_font().family,
+            size: 12.5,
+        },
+        color,
+    );
+    let padding = Vec2::new(10.0, 5.0);
+    let (rect, response) =
+        ui.allocate_exact_size(galley.size() + padding * 2.0, egui::Sense::click());
+    let fill = if response.hovered() {
+        color.gamma_multiply(0.26)
+    } else {
+        color.gamma_multiply(0.14)
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, color.gamma_multiply(0.5)),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(rect.min + padding, galley, color);
+    if response.clicked() {
+        app.open_login();
+    }
+    response.on_hover_text("Switch user");
+}
+
 impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.top_bar(ctx);
         self.status_bar(ctx);
-        self.side_bar(ctx);
+        self.activity_rail(ctx);
+        self.schema_drawer(ctx);
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BG)
-                    .inner_margin(Margin::same(18)),
-            )
+            .frame(Frame::new().fill(theme::BG).inner_margin(Margin::same(0)))
             .show(ctx, |ui| match self.view {
                 StudioView::Dictionary => views::dictionary::central(self, ui),
                 StudioView::Editor => views::editor::central(self, ui),

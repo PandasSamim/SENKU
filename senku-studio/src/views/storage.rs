@@ -150,6 +150,12 @@ impl StorageState {
 }
 
 pub fn central(app: &mut StudioApp, ui: &mut Ui) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| body(app, ui));
+}
+
+fn body(app: &mut StudioApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(theme::title("Storage & B+Tree Visualizer"));
@@ -256,27 +262,56 @@ fn selectors(app: &mut StudioApp, ui: &mut Ui) {
         }
         ui.add_space(10.0);
 
-        theme::section(ui, "Page map");
+        theme::section(ui, "Page map · 4 KB blocks");
         ui.add_space(4.0);
         if app.storage.page_map.is_empty() {
             ui.label(theme::muted("press Refresh to scan the file"));
         } else {
+            let page_map = app.storage.page_map.clone();
             egui::Grid::new("page_map")
                 .num_columns(8)
-                .spacing([4.0, 4.0])
+                .spacing([3.0, 3.0])
                 .show(ui, |ui| {
-                    for chunk in app.storage.page_map.chunks(8) {
+                    for chunk in page_map.chunks(8) {
                         for (page_id, page_type, used, live) in chunk {
                             let color = page_color(page_type);
                             let selected = app.storage.selected_page == Some(*page_id);
-                            let label = egui::RichText::new(format!("{page_id}"))
-                                .size(10.5)
-                                .color(if selected { theme::ACCENT } else { theme::TEXT });
-                            let response = ui.add(
-                                egui::Button::new(label)
-                                    .fill(color.gamma_multiply(if selected { 0.55 } else { 0.22 }))
-                                    .corner_radius(egui::CornerRadius::same(4))
-                                    .min_size(egui::vec2(30.0, 24.0)),
+                            let (rect, response) = ui
+                                .allocate_exact_size(egui::vec2(32.0, 36.0), egui::Sense::click());
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                rect,
+                                egui::CornerRadius::same(4),
+                                color.gamma_multiply(if selected { 0.42 } else { 0.16 }),
+                            );
+                            painter.rect_stroke(
+                                rect,
+                                egui::CornerRadius::same(4),
+                                Stroke::new(
+                                    1.0_f32,
+                                    if selected {
+                                        theme::ACCENT
+                                    } else {
+                                        color.gamma_multiply(0.55)
+                                    },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                            painter.text(
+                                egui::pos2(rect.center().x, rect.top() + 11.0),
+                                egui::Align2::CENTER_CENTER,
+                                page_id.to_string(),
+                                egui::FontId::monospace(9.0),
+                                theme::TEXT,
+                            );
+                            let ratio = (*used as f32 / 4096.0).clamp(0.0, 1.0);
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    egui::pos2(rect.left() + 3.0, rect.bottom() - 8.0),
+                                    egui::vec2((rect.width() - 6.0) * ratio, 2.5),
+                                ),
+                                egui::CornerRadius::same(1),
+                                color,
                             );
                             if response.clicked() {
                                 app.storage.selected_page = Some(*page_id);
@@ -285,11 +320,11 @@ fn selectors(app: &mut StudioApp, ui: &mut Ui) {
                                 }
                             }
                             response.on_hover_text(format!(
-                                "page {page_id} · {page_type} · {used} B used · {live} live"
+                                "page {page_id} · {page_type} · {used} B / 4096 B · {live} live"
                             ));
                         }
                         for _ in chunk.len()..8 {
-                            ui.label("");
+                            ui.allocate_exact_size(egui::vec2(32.0, 36.0), egui::Sense::hover());
                         }
                         ui.end_row();
                     }

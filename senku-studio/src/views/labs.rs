@@ -41,6 +41,12 @@ fn demo_password(user: &str) -> &str {
 }
 
 pub fn central(app: &mut StudioApp, ui: &mut Ui) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| body(app, ui));
+}
+
+fn body(app: &mut StudioApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(theme::title("Practical Workbook"));

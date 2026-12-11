@@ -223,6 +223,9 @@ impl Session {
     fn run_file(&mut self, path: &Path) -> Result<bool> {
         let text = fs::read_to_string(path)
             .with_context(|| format!("reading script {}", path.display()))?;
+        // Windows editors often save UTF-8 with a byte-order mark; strip it
+        // before the parser sees the first statement.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut ok = true;
         for statement in split_statements(&text) {
             if !self.execute_statement(&statement) {

@@ -1,0 +1,119 @@
+@import "@xyflow/react/dist/style.css";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-system, system-ui, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, "Liberation Mono",
+    monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  color-scheme: dark;
+  background-color: #000000;
+  color: #e5e5e5;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Slim dark scrollbars */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: #404040;
+  border-radius: 6px;
+  border: 2px solid #000000;
+}
+*::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+/* Hide canvas chrome while a diagram export is being captured */
+.er-exporting .react-flow__controls,
+.er-exporting .react-flow__minimap,
+.er-exporting .react-flow__attribution {
+  display: none !important;
+}
+
+/* B&W print export: white cards, black ink (applied only during capture) */
+.er-export-print .react-flow__node > div {
+  background-color: #ffffff !important;
+  border: 1.5px solid #111111 !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+.er-export-print .react-flow__node.selected {
+  box-shadow: none !important;
+}
+.er-export-print .react-flow__node > div > div:first-child {
+  background-color: #f3f4f6 !important;
+  color: #000000 !important;
+  border-bottom: 1.5px solid #111111 !important;
+}
+.er-export-print .react-flow__node * {
+  color: #000000 !important;
+}
+.er-export-print .react-flow__node li,
+.er-export-print .react-flow__node ul {
+  background: transparent !important;
+}
+/* FK rows keep a subtle grayscale distinction (was: dark crimson tint) */
+.er-export-print .react-flow__node li[class*="bg-red-950/40"] {
+  background-color: #f4f4f5 !important;
+  font-weight: 600 !important;
+}
+.er-export-print .react-flow__node button {
+  background: #f3f4f6 !important;
+}
+.er-export-print .react-flow__node [title="Storage engine"] {
+  background-color: #ffffff !important;
+  border: 1px solid #111111 !important;
+  color: #000000 !important;
+}
+.er-export-print .react-flow__edge-path {
+  stroke: #111111 !important;
+  stroke-width: 1.75px !important;
+}
+.er-export-print .react-flow__edge > path:not(.react-flow__edge-path):not([stroke="transparent"]) {
+  stroke: #111111 !important;
+}
+.er-export-print .react-flow__edgelabel-renderer div {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #111111 !important;
+}
+
+/* Never clip edges to the on-screen viewport during export */
+.react-flow__edges {
+  overflow: visible !important;
+}
+
+/* Dark React Flow chrome on pure black */
+.react-flow__controls {
+  box-shadow: none;
+}
+.react-flow__controls-button {
+  background: #0d0d0d;
+  border-bottom: 1px solid #262626;
+}
+.react-flow__controls-button svg {
+  fill: #e5e5e5;
+}
+.react-flow__controls-button:hover {
+  background: #1a1a1a;
+}
+.react-flow__attribution {
+  background: #000000;
+  color: #737373;
+}
+.react-flow__attribution a {
+  color: #737373;
+}

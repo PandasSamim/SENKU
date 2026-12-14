@@ -1,42 +1,80 @@
-# DB Architect — RDBMS Lab & Visual ER Modeling Studio
+# DB Architect
 
-Lightweight native desktop app (**Tauri v2 / Rust** backend + **React + TypeScript + Tailwind CSS** frontend) that connects directly to a local MySQL server. No mock data — every query runs against the real server.
+**DB Architect** is a lightweight native desktop application for designing,
+reverse-engineering, and forward-engineering MySQL database schemas —
+built with **Tauri v2 (Rust)** and **React + TypeScript + Tailwind CSS**.
+It opens directly into a full-screen, pure-black ER diagram workspace and
+works entirely against a live local MySQL server — no mock data, ever.
 
-## Phases 1–2 (current): Live MySQL bridge + reverse-engineered ER diagrams
+## Features
 
-- `connect_mysql(host, port, user, password, database)` — Rust/`sqlx` pool stored in Tauri managed state, probed with `SELECT VERSION()`.
-- `list_databases()` — `SHOW DATABASES;`
-- `execute_sql(query)` — SELECT-like statements return columns/rows (serialized by MySQL column type); DDL/DML return affected rows + last insert id; both include execution time in ms.
+- **MySQL Reverse Engineering** — connect to any reachable MySQL server
+  (default `localhost:3306`); `INFORMATION_SCHEMA` is introspected for
+  tables, storage engines, columns, keys, checks, indexes, triggers,
+  and foreign keys with their `ON DELETE`/`ON UPDATE` rules.
+- **Interactive Crow's Foot ER canvas** — Workbench-style table cards
+  (collapsible, with gold key / crimson diamond / hollow diamond row
+  markers, CHECK badges, and expandable Indexes/Triggers footers),
+  dashed orthogonal relationship lines with `||` / `|<` cardinalities
+  and an amber `ISA` badge for specialization links, ELK auto-layout,
+  blueprint grid, and edge-attached collapsing.
+- **Visual ER/EER Designer** — add tables/columns (types, PK/NN/UQ/AI,
+  CHECK expressions), rename/delete with automatic FK-reference updates,
+  toggle Weak Entities (dashed double outline), and create
+  relationships (`1:1`, `1:N`, `ISA`, existing or auto-created FK columns)
+  from the toolbar modal or by clicking edges.
+- **Forward Engineering** — a pure-Rust DDL compiler topologically sorts
+  tables (parents first, cycles deferred to `ALTER TABLE … ADD CONSTRAINT`),
+  emitting clean `CREATE TABLE` scripts previewed in a modal with
+  Copy / Download `.sql` / **Execute on Active DB**.
+- **Pure-Black UI & Print Export** — `#000000` canvas theme throughout,
+  with **Dark** and **B&W Print** PNG/SVG exports (print variants render
+  white cards, black ink, and sharp Crow's Foot markers for crisp
+  black-and-white printing).
 
-UI: connection bar (host/port/user/password/database), SQL editor (`Ctrl+Enter` to run), results table, status bar. Credentials are kept in memory only — never written to disk.
+## Tech Stack
 
-**ER Diagram tab (Phase 2):** `introspect_schema(database)` reverse-engineers `INFORMATION_SCHEMA` (tables/engines, columns incl. key flags, foreign keys with `DELETE_RULE`/`UPDATE_RULE`) and renders it on an `@xyflow/react` canvas with custom table nodes (engine badge, PK/FK/UQ badges, data types), FK edges, ELK auto-layout, and PNG/SVG export of the full diagram.
+| Layer | Technology |
+| --- | --- |
+| Desktop shell | Tauri v2 (Rust backend, WebView2) |
+| Database | MySQL via `sqlx` (connection pooling, `INFORMATION_SCHEMA`) |
+| DDL compiler | Pure-Rust topological sorter + emitter (`forward_engineer.rs`) |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS v4 |
+| ER canvas | React Flow (`@xyflow/react` v13) + `elkjs` auto-layout |
+| Export | `html-to-image` (PNG/SVG, dark & print themes) |
 
-## Run
+## Local Development
 
-Prerequisites: Node 18+, Rust (MSVC toolchain on Windows), WebView2, and a MySQL server (default `localhost:3306`).
+Prerequisites: Node 18+, Rust (MSVC toolchain on Windows), WebView2
+(standard on Windows 11), and a reachable MySQL 8+/9 server.
 
 ```powershell
 npm install
 npm run tauri dev
 ```
 
-Production build:
+Enter your MySQL credentials in the top bar (kept in memory only),
+click **Connect**, pick a database, then **Open** to reverse-engineer
+its schema onto the canvas. Credentials are never written to disk.
+
+## Production Build
 
 ```powershell
+npm run build
 npm run tauri build
 ```
 
-## Project layout
+Installers are generated under
+`src-tauri/target/release/bundle/` (`msi/` and `nsis/`), alongside the
+standalone release binary in `src-tauri/target/release/`.
 
-- `src/` — React UI (`components/ConnectionBar`, `SqlEditor`, `ResultsTable`; `lib/api.ts` typed Tauri calls; `lib/types.ts`)
-- `src-tauri/src/db.rs` — `sqlx` MySQL pool + connection/query commands
+## Project Layout
+
+- `src/` — React UI: `App` shell, `ConnectionBar`, `lib/api.ts` (typed
+  Tauri calls), `lib/er/layout.ts` (ELK layout + channel routing),
+  `components/er/` (canvas, table node/edge, editor drawer,
+  relationship + forward-engineer modals)
+- `src-tauri/src/db.rs` — MySQL pool + connection/query commands
 - `src-tauri/src/introspect.rs` — `INFORMATION_SCHEMA` reverse engineering
-- `src/lib/er/layout.ts` — schema → xyflow graph + ELK layout
-- `src/components/er/` — table node, canvas, and ER view (toolbar/export)
+- `src-tauri/src/forward_engineer.rs` — topological DDL compiler
 - `src-tauri/src/lib.rs` — Tauri builder / command registration
-
-## Roadmap
-
-- Phase 3: Visual ER/EER designer → forward-engineered `CREATE TABLE` DDL
-- Phase 4: CSV importer, user/storage-engine inspector, view & normalization helpers
